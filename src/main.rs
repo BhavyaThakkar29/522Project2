@@ -1,10 +1,16 @@
 //! Command-line program for trying out the trees by hand.
 //!
-//! Run it with `cargo run --release`, then type commands such as
-//! `insert 5`, `print` or `help`.
+//! Pick a tree when you start it, then type commands such as `insert 5`,
+//! `print` or `help`:
+//!
+//!   cargo run --release -- avl     (AVL tree)
+//!   cargo run --release -- rb      (red-black tree)
+//!   cargo run --release            (asks which tree you want)
 
+use std::env;
 use std::io::{self, BufRead, Write};
-use trees::{AvlTree, SearchTree};
+use std::process;
+use trees::{AvlTree, RedBlackTree, SearchTree};
 
 const HELP: &str = "\
 Commands:
@@ -21,9 +27,44 @@ Commands:
 ";
 
 fn main() {
-    let mut tree: AvlTree<i32> = AvlTree::new();
-    println!("AVL tree. Type `help` to see the commands.");
-    run(&mut tree);
+    let choice = match env::args().nth(1) {
+        Some(argument) => argument,
+        None => ask_which_tree(),
+    };
+
+    match choice.to_lowercase().as_str() {
+        "avl" | "1" => {
+            println!("AVL tree. Type `help` to see the commands.");
+            run(&mut AvlTree::<i32>::new());
+        }
+        "rb" | "red-black" | "redblack" | "2" => {
+            println!("Red-black tree. Type `help` to see the commands.");
+            run(&mut RedBlackTree::<i32>::new());
+        }
+        other => {
+            eprintln!("error: unknown tree `{other}`. Use `avl` or `rb`.");
+            eprintln!("Example: cargo run --release -- rb");
+            process::exit(2);
+        }
+    }
+}
+
+/// Ask which tree to use (when it was not given on the command line).
+fn ask_which_tree() -> String {
+    println!("Which tree do you want to try?");
+    println!("  1) avl   (AVL tree)");
+    println!("  2) rb    (red-black tree)");
+    print!("Type avl or rb: ");
+    let _ = io::stdout().flush();
+
+    let mut line = String::new();
+    match io::stdin().lock().read_line(&mut line) {
+        Ok(_) => line.trim().to_string(),
+        Err(e) => {
+            eprintln!("error: could not read input: {e}");
+            process::exit(1);
+        }
+    }
 }
 
 /// Read commands until `quit` or the end of the input. Works with any tree

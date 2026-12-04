@@ -1,13 +1,13 @@
-//! Pieces shared by every tree in this crate (the AVL tree now, the
-//! red-black tree next), so none of this code is written twice.
+//! Pieces shared by every tree in this crate (the AVL tree and the
+//! red-black tree), so none of this code is written twice.
 //!
 //! * `Node` is the one node type. The AVL tree uses `height`, the red-black
-//!   tree will use `color`.
+//!   tree uses `color`.
 //! * The parent pointer is a `Weak` pointer. If it were an `Rc`, a parent and
 //!   its child would point at each other, their counts would never reach zero
 //!   and the memory would never be freed (a reference cycle).
-//! * Counting leaves, searching, listing keys in order and drawing the tree
-//!   work the same for any binary search tree, so they live here.
+//! * Rotations, searching, counting leaves, listing keys in order and drawing
+//!   the tree work the same for any binary search tree, so they live here.
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -69,21 +69,63 @@ pub fn set_right<T>(parent: &NodeRef<T>, child: Link<T>) {
     parent.borrow_mut().right = child;
 }
 
-/// Is `key` in the tree? Walks down from the root, going left or right.
-pub fn contains<T: Ord>(root: &Link<T>, key: &T) -> bool {
+/// Rotate right around `y`: its left child `x` moves up and `y` becomes
+/// `x`'s right child.
+///
+/// ```text
+///      y            x
+///     / \          / \
+///    x   c   =>   a   y
+///   / \              / \
+///  a   b            b   c
+/// ```
+/// Returns `x`, the new top. This only moves pointers. The caller must hook
+/// `x` into the tree above it (which also fixes `x`'s parent pointer) and fix
+/// anything else the tree keeps, such as heights.
+pub fn rotate_right<T>(y: NodeRef<T>) -> NodeRef<T> {
+    let x = y
+        .borrow_mut()
+        .left
+        .take()
+        .expect("rotate_right is only called on a node with a left child");
+    let b = x.borrow_mut().right.take();
+    set_left(&y, b);
+    set_right(&x, Some(y));
+    x
+}
+
+/// Mirror image of `rotate_right`: the right child `y` moves up and `x`
+/// becomes `y`'s left child. Returns `y`, the new top.
+pub fn rotate_left<T>(x: NodeRef<T>) -> NodeRef<T> {
+    let y = x
+        .borrow_mut()
+        .right
+        .take()
+        .expect("rotate_left is only called on a node with a right child");
+    let b = y.borrow_mut().left.take();
+    set_right(&x, b);
+    set_left(&y, Some(x));
+    y
+}
+
+/// The node that holds `key`, or `None`. Walks down from the root, going
+/// left or right.
+pub fn find<T: Ord>(root: &Link<T>, key: &T) -> Link<T> {
     let mut current = root.clone();
     while let Some(node) = current {
-        let next = {
-            let n = node.borrow();
-            match key.cmp(&n.key) {
-                Ordering::Equal => return true,
-                Ordering::Less => n.left.clone(),
-                Ordering::Greater => n.right.clone(),
-            }
+        let order = key.cmp(&node.borrow().key);
+        current = match order {
+            Ordering::Equal => return Some(node),
+            Ordering::Less => node.borrow().left.clone(),
+            Ordering::Greater => node.borrow().right.clone(),
         };
-        current = next;
     }
-    false
+    None
+}
+
+/// Is `key` in the tree?
+pub fn contains<T: Ord>(root: &Link<T>, key: &T) -> bool {
+    find(root, key).is_some()
 }
 
 /// The smallest key in the subtree that starts at `root`.

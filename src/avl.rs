@@ -62,42 +62,30 @@ fn balance_factor<T>(n: &NodeRef<T>) -> i32 {
     height_of(&b.left) as i32 - height_of(&b.right) as i32
 }
 
-/// Rotate right around `y`: its left child `x` moves up and `y` becomes
-/// `x`'s right child.
-///
-/// ```text
-///      y            x
-///     / \          / \
-///    x   c   =>   a   y
-///   / \              / \
-///  a   b            b   c
-/// ```
-/// Returns `x`, the new top. The caller must hook `x` into the tree above.
+/// The shared right rotation (see `node::rotate_right`), then fix the two
+/// heights that changed: the node that moved down first, then the new top.
+/// Returns the new top. The caller must hook it into the tree above.
 fn rotate_right<T>(y: NodeRef<T>) -> NodeRef<T> {
-    let x = y
-        .borrow_mut()
-        .left
-        .take()
-        .expect("rotate_right is only called on a node with a left child");
-    let b = x.borrow_mut().right.take();
-    node::set_left(&y, b);
+    let x = node::rotate_right(y);
+    let y = x
+        .borrow()
+        .right
+        .clone()
+        .expect("the old top is now the right child");
     update_height(&y);
-    node::set_right(&x, Some(y));
     update_height(&x);
     x
 }
 
 /// Mirror image of `rotate_right`.
 fn rotate_left<T>(x: NodeRef<T>) -> NodeRef<T> {
-    let y = x
-        .borrow_mut()
-        .right
-        .take()
-        .expect("rotate_left is only called on a node with a right child");
-    let b = y.borrow_mut().left.take();
-    node::set_right(&x, b);
+    let y = node::rotate_left(x);
+    let x = y
+        .borrow()
+        .left
+        .clone()
+        .expect("the old top is now the left child");
     update_height(&x);
-    node::set_left(&y, Some(x));
     update_height(&y);
     y
 }
