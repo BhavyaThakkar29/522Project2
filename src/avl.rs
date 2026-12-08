@@ -1,15 +1,3 @@
-//! The AVL tree.
-//!
-//! An AVL tree is a binary search tree where, for every node, the heights of
-//! the left and right subtrees differ by at most 1. After every insert or
-//! delete the tree is checked on the way back up and fixed with rotations, so
-//! its height always stays about log2(n) and every operation is O(log n).
-//!
-//! Insert and delete are written as recursive functions that hand back the
-//! (possibly new) top node of the subtree they worked on. The caller then
-//! hooks that node in with `set_left` / `set_right`, which also fixes the
-//! parent pointer.
-
 use crate::node::{self, Link, Node, NodeRef};
 use crate::tree::SearchTree;
 use std::cmp::Ordering;
@@ -25,7 +13,6 @@ impl<T> AvlTree<T> {
         AvlTree { root: None }
     }
 
-    /// Install a new root. The root has no parent.
     fn set_root(&mut self, root: Link<T>) {
         if let Some(r) = &root {
             r.borrow_mut().parent = Weak::new();
@@ -40,14 +27,10 @@ impl<T> Default for AvlTree<T> {
     }
 }
 
-// ---------------------------------------------------------------- helpers
-
-/// Height of a subtree; an empty one counts as 0.
 fn height_of<T>(link: &Link<T>) -> usize {
     link.as_ref().map_or(0, |n| n.borrow().height)
 }
 
-/// Recompute a node's height from its two children.
 fn update_height<T>(n: &NodeRef<T>) {
     let new_height = {
         let b = n.borrow();
@@ -56,51 +39,38 @@ fn update_height<T>(n: &NodeRef<T>) {
     n.borrow_mut().height = new_height;
 }
 
-/// Left height minus right height. AVL requires this to be -1, 0 or 1.
 fn balance_factor<T>(n: &NodeRef<T>) -> i32 {
     let b = n.borrow();
     height_of(&b.left) as i32 - height_of(&b.right) as i32
 }
 
-/// The shared right rotation (see `node::rotate_right`), then fix the two
-/// heights that changed: the node that moved down first, then the new top.
-/// Returns the new top. The caller must hook it into the tree above.
 fn rotate_right<T>(y: NodeRef<T>) -> NodeRef<T> {
     let x = node::rotate_right(y);
-    let y = x
-        .borrow()
-        .right
-        .clone()
-        .expect("the old top is now the right child");
-    update_height(&y);
+    let below = x.borrow().right.clone();
+    if let Some(y) = below {
+        update_height(&y);
+    }
     update_height(&x);
     x
 }
 
-/// Mirror image of `rotate_right`.
 fn rotate_left<T>(x: NodeRef<T>) -> NodeRef<T> {
     let y = node::rotate_left(x);
-    let x = y
-        .borrow()
-        .left
-        .clone()
-        .expect("the old top is now the left child");
-    update_height(&x);
+    let below = y.borrow().left.clone();
+    if let Some(x) = below {
+        update_height(&x);
+    }
     update_height(&y);
     y
 }
 
-/// Fix `n` if its subtrees differ in height by 2. Returns the top node of
-/// the (now balanced) subtree.
 fn rebalance<T>(n: NodeRef<T>) -> NodeRef<T> {
     update_height(&n);
     let balance = balance_factor(&n);
 
     if balance > 1 {
-        // Left side too tall.
-        let left = n.borrow().left.clone().expect("left side is the tall one");
-        if balance_factor(&left) < 0 {
-            // Left-right case: first turn it into a left-left case.
+        let left = n.borrow().left.clone();
+        if let Some(left) = left.filter(|l| balance_factor(l) < 0) {
             let new_left = rotate_left(left);
             node::set_left(&n, Some(new_left));
         }
@@ -108,10 +78,8 @@ fn rebalance<T>(n: NodeRef<T>) -> NodeRef<T> {
     }
 
     if balance < -1 {
-        // Right side too tall.
-        let right = n.borrow().right.clone().expect("right side is the tall one");
-        if balance_factor(&right) > 0 {
-            // Right-left case.
+        let right = n.borrow().right.clone();
+        if let Some(right) = right.filter(|r| balance_factor(r) > 0) {
             let new_right = rotate_right(right);
             node::set_right(&n, Some(new_right));
         }
@@ -121,8 +89,6 @@ fn rebalance<T>(n: NodeRef<T>) -> NodeRef<T> {
     n
 }
 
-// ----------------------------------------------------------- insert/delete
-
 fn insert_node<T: Ord + Copy>(link: Link<T>, key: T, inserted: &mut bool) -> NodeRef<T> {
     let Some(n) = link else {
         *inserted = true;
@@ -131,7 +97,7 @@ fn insert_node<T: Ord + Copy>(link: Link<T>, key: T, inserted: &mut bool) -> Nod
 
     let order = key.cmp(&n.borrow().key);
     match order {
-        Ordering::Equal => return n, // duplicate: add nothing
+        Ordering::Equal => return n,
         Ordering::Less => {
             let left = n.borrow_mut().left.take();
             let new_left = insert_node(left, key, inserted);
@@ -152,7 +118,7 @@ fn insert_node<T: Ord + Copy>(link: Link<T>, key: T, inserted: &mut bool) -> Nod
 }
 
 fn delete_node<T: Ord + Copy>(link: Link<T>, key: &T, removed: &mut bool) -> Link<T> {
-    let n = link?; // empty subtree: key not found
+    let n = link?;
 
     let order = key.cmp(&n.borrow().key);
     match order {
@@ -172,10 +138,7 @@ fn delete_node<T: Ord + Copy>(link: Link<T>, key: &T, removed: &mut bool) -> Lin
             let right = n.borrow_mut().right.take();
             match (left, right) {
                 (None, None) => return None,
-                // One child: that child takes this node's place.
                 (Some(only), None) | (None, Some(only)) => return Some(only),
-                // Two children: copy in the next larger key (the smallest key
-                // on the right), then delete that key from the right side.
                 (Some(l), Some(r)) => {
                     let successor = node::min_key(&r);
                     n.borrow_mut().key = successor;
@@ -190,8 +153,6 @@ fn delete_node<T: Ord + Copy>(link: Link<T>, key: &T, removed: &mut bool) -> Lin
 
     Some(rebalance(n))
 }
-
-// ------------------------------------------------------------- the trait
 
 impl<T: Ord + Copy + Display> SearchTree<T> for AvlTree<T> {
     fn insert(&mut self, key: T) -> bool {
@@ -233,8 +194,6 @@ impl<T: Ord + Copy + Display> SearchTree<T> for AvlTree<T> {
     }
 }
 
-// ----------------------------------------------------------------- tests
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,12 +201,6 @@ mod tests {
     use std::collections::BTreeSet;
     use std::rc::Rc;
 
-    /// Check every AVL rule for the subtree at `link`. Returns its height,
-    /// or `None` if anything is wrong:
-    /// * keys are in binary-search-tree order (between `lo` and `hi`)
-    /// * each parent pointer points at the real parent
-    /// * the stored height is correct
-    /// * the two subtrees differ in height by at most 1
     fn check<T: Ord + Copy>(
         link: &Link<T>,
         parent: &Weak<RefCell<Node<T>>>,
@@ -279,7 +232,6 @@ mod tests {
         );
     }
 
-    /// Small repeatable pseudo-random numbers (no extra crate needed).
     struct Lcg(u64);
     impl Lcg {
         fn next(&mut self, below: u64) -> i32 {
@@ -321,7 +273,6 @@ mod tests {
 
     #[test]
     fn ascending_inserts_stay_balanced() {
-        // A plain binary search tree would become a 1000-long chain here.
         let mut tree = AvlTree::new();
         for k in 1..=1000 {
             tree.insert(k);
@@ -343,7 +294,6 @@ mod tests {
 
     #[test]
     fn all_four_rotation_cases() {
-        // left-left, right-right, left-right, right-left
         for keys in [[3, 2, 1], [1, 2, 3], [3, 1, 2], [1, 3, 2]] {
             let tree = tree_of(&keys);
             assert_valid(&tree);
@@ -354,12 +304,11 @@ mod tests {
 
     #[test]
     fn height_and_leaves() {
-        // The AVL tree from the project description.
         let tree = tree_of(&[12, 8, 18, 5, 11, 17, 4]);
         assert_valid(&tree);
         assert_eq!(tree.in_order(), vec![4, 5, 8, 11, 12, 17, 18]);
         assert_eq!(tree.height(), node::height(&tree.root));
-        assert_eq!(tree.count_leaves(), 3); // 4, 11 and 17
+        assert_eq!(tree.count_leaves(), 3);
     }
 
     #[test]
@@ -376,16 +325,16 @@ mod tests {
     #[test]
     fn delete_leaf_one_child_two_children_and_root() {
         let mut tree = tree_of(&[50, 30, 70, 20, 40, 60, 80, 10]);
-        assert!(tree.delete(&10)); // leaf
+        assert!(tree.delete(&10));
         assert_valid(&tree);
-        assert!(tree.delete(&20)); // now a leaf after rebalancing, or one child
+        assert!(tree.delete(&20));
         assert_valid(&tree);
-        assert!(tree.delete(&30)); // node with children
+        assert!(tree.delete(&30));
         assert_valid(&tree);
-        assert!(tree.delete(&50)); // the root, two children
+        assert!(tree.delete(&50));
         assert_valid(&tree);
         assert_eq!(tree.in_order(), vec![40, 60, 70, 80]);
-        assert!(!tree.delete(&999)); // not in the tree
+        assert!(!tree.delete(&999));
         assert_eq!(tree.in_order(), vec![40, 60, 70, 80]);
     }
 
@@ -413,7 +362,10 @@ mod tests {
                 assert_eq!(tree.insert(key), reference.insert(key), "step {step}");
             }
             assert_valid(&tree);
-            assert_eq!(tree.in_order(), reference.iter().copied().collect::<Vec<_>>());
+            assert_eq!(
+                tree.in_order(),
+                reference.iter().copied().collect::<Vec<_>>()
+            );
             assert_eq!(tree.is_empty(), reference.is_empty());
         }
     }

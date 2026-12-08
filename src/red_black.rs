@@ -1,27 +1,3 @@
-//! The red-black tree.
-//!
-//! A red-black tree is a binary search tree whose nodes are colored red or
-//! black, following five rules:
-//!
-//! 1. The root is black.
-//! 2. Every other node is red or black.
-//! 3. All leaves (the empty spots at the bottom) count as black.
-//! 4. A red node can only have black children.
-//! 5. Every path from the root down to a leaf has the same number of black nodes.
-//!
-//! Rules 4 and 5 stop either side from getting much longer than the other, so
-//! the height stays within 2 * log2(n + 1) and every operation is O(log n).
-//!
-//! How it works:
-//! * A new node is inserted like in any binary search tree and colored red.
-//!   That can only break rule 4 (a red node under a red node), and
-//!   `insert_fixup` repairs it by recoloring and rotating, moving up the tree.
-//! * Deleting a black node removes one black node from a path, which breaks
-//!   rule 5. `delete_fixup` repairs it the same way.
-//!
-//! The left and right cases of the repairs are mirror images. Instead of
-//! writing everything twice, the code works with a `Side` and its `opposite`.
-
 use crate::node::{self, Link, Node, NodeColor, NodeRef};
 use crate::tree::SearchTree;
 use std::cmp::Ordering;
@@ -33,7 +9,6 @@ pub struct RedBlackTree<T> {
     root: Link<T>,
 }
 
-/// Left or right, so one piece of code can handle both mirror-image cases.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Side {
     Left,
@@ -49,8 +24,6 @@ impl Side {
     }
 }
 
-// ---------------------------------------------------------------- helpers
-
 fn parent_of<T>(n: &NodeRef<T>) -> Link<T> {
     n.borrow().parent.upgrade()
 }
@@ -63,7 +36,6 @@ fn child<T>(n: &NodeRef<T>, side: Side) -> Link<T> {
     }
 }
 
-/// Which child of `parent` is `n`?
 fn side_of<T>(parent: &NodeRef<T>, n: &NodeRef<T>) -> Side {
     let is_left = parent
         .borrow()
@@ -77,9 +49,6 @@ fn side_of<T>(parent: &NodeRef<T>, n: &NodeRef<T>) -> Side {
     }
 }
 
-/// Like `side_of`, but `x` may be an empty spot. An empty spot is on the left
-/// if the parent's left slot is empty. (This is only used when the other
-/// child exists, so the answer is never ambiguous.)
 fn side_of_link<T>(parent: &NodeRef<T>, x: &Link<T>) -> Side {
     match x {
         Some(n) => side_of(parent, n),
@@ -105,12 +74,10 @@ fn is_red_node<T>(n: &NodeRef<T>) -> bool {
     n.borrow().color == NodeColor::Red
 }
 
-/// Rule 3: an empty spot counts as black.
 fn is_red<T>(link: &Link<T>) -> bool {
     link.as_ref().is_some_and(is_red_node)
 }
 
-/// The node with the smallest key in the subtree that starts at `n`.
 fn leftmost<T>(n: &NodeRef<T>) -> NodeRef<T> {
     let mut current = Rc::clone(n);
     loop {
@@ -122,14 +89,11 @@ fn leftmost<T>(n: &NodeRef<T>) -> NodeRef<T> {
     }
 }
 
-// -------------------------------------------------------- tree operations
-
 impl<T> RedBlackTree<T> {
     pub fn new() -> Self {
         RedBlackTree { root: None }
     }
 
-    /// Install a new root. The root has no parent.
     fn set_root(&mut self, root: Link<T>) {
         if let Some(r) = &root {
             r.borrow_mut().parent = Weak::new();
@@ -137,10 +101,6 @@ impl<T> RedBlackTree<T> {
         self.root = root;
     }
 
-    /// Rotate around `n`. `Side::Left` is a left rotation (its right child
-    /// moves up), `Side::Right` is a right rotation. The rotation itself is
-    /// shared with the AVL tree (`node::rotate_left` / `rotate_right`); here
-    /// we also hook the new top node into the tree above.
     fn rotate(&mut self, n: &NodeRef<T>, dir: Side) {
         let above = parent_of(n).map(|p| {
             let side = side_of(&p, n);
@@ -157,7 +117,6 @@ impl<T> RedBlackTree<T> {
         }
     }
 
-    /// Put the subtree `v` where the subtree `u` was (in `u`'s parent).
     fn transplant(&mut self, u: &NodeRef<T>, v: Link<T>) {
         match parent_of(u) {
             None => self.set_root(v),
@@ -168,33 +127,27 @@ impl<T> RedBlackTree<T> {
         }
     }
 
-    /// Repair the tree after inserting the red node `z`. The only rule that
-    /// can be broken is rule 4 (red node with a red parent).
     fn insert_fixup(&mut self, mut z: NodeRef<T>) {
         loop {
-            // A node without a parent is the root: nothing to repair.
             let Some(parent) = parent_of(&z) else { break };
-            // A black parent cannot break rule 4: done.
             if !is_red_node(&parent) {
                 break;
             }
-            // The root is black, so a red parent always has a parent.
-            let Some(grand) = parent_of(&parent) else { break };
+            let Some(grand) = parent_of(&parent) else {
+                break;
+            };
             let side = side_of(&grand, &parent);
 
             match child(&grand, side.opposite()) {
-                // Red uncle: recolor, then continue from the grandparent.
                 Some(uncle) if is_red_node(&uncle) => {
                     set_color(&parent, NodeColor::Black);
                     set_color(&uncle, NodeColor::Black);
                     set_color(&grand, NodeColor::Red);
                     z = grand;
                 }
-                // Black (or empty) uncle: one or two rotations finish the job.
                 _ => {
                     let mut lower = parent;
                     if side_of(&lower, &z) == side.opposite() {
-                        // `z` is on the inside (a zig-zag): rotate it outward first.
                         self.rotate(&lower, side);
                         lower = z.clone();
                     }
@@ -206,43 +159,35 @@ impl<T> RedBlackTree<T> {
             }
         }
 
-        // Rule 1.
         if let Some(root) = &self.root {
             set_color(root, NodeColor::Black);
         }
     }
 
-    /// Repair the tree after a black node was removed. `x` is the node that
-    /// took its place (it may be an empty spot) and `x_parent` is its parent.
-    /// `x` carries an "extra black". The loop moves the extra black up the
-    /// tree, or gets rid of it with rotations.
     fn delete_fixup(&mut self, mut x: Link<T>, mut x_parent: Link<T>) {
-        // `x_parent` is empty when `x` is the root.
         while let Some(parent) = x_parent.clone() {
-            // A red `x` simply becomes black below.
             if is_red(&x) {
                 break;
             }
 
             let side = side_of_link(&parent, &x);
-            // A node with an extra black always has a sibling (rule 5).
-            let mut sibling = child(&parent, side.opposite())
-                .expect("a node with an extra black always has a sibling");
+            let Some(mut sibling) = child(&parent, side.opposite()) else {
+                break;
+            };
 
-            // Case 1: red sibling. Rotate so the sibling becomes black.
             if is_red_node(&sibling) {
                 set_color(&sibling, NodeColor::Black);
                 set_color(&parent, NodeColor::Red);
                 self.rotate(&parent, side);
-                sibling = child(&parent, side.opposite())
-                    .expect("a node with an extra black always has a sibling");
+                let Some(next) = child(&parent, side.opposite()) else {
+                    break;
+                };
+                sibling = next;
             }
 
             let near = child(&sibling, side);
             let far = child(&sibling, side.opposite());
 
-            // Case 2: black sibling with two black children. Push the extra
-            // black up to the parent.
             if !is_red(&near) && !is_red(&far) {
                 set_color(&sibling, NodeColor::Red);
                 x = Some(Rc::clone(&parent));
@@ -250,21 +195,21 @@ impl<T> RedBlackTree<T> {
                 continue;
             }
 
-            // Case 3: the far child is black, so the near child is red.
-            // Rotate so the red child ends up on the far side.
             let far = if is_red(&far) {
                 far
             } else {
-                let near = near.expect("the near child is red");
-                set_color(&near, NodeColor::Black);
+                if let Some(near) = near {
+                    set_color(&near, NodeColor::Black);
+                }
                 set_color(&sibling, NodeColor::Red);
                 self.rotate(&sibling, side.opposite());
-                sibling = child(&parent, side.opposite())
-                    .expect("a node with an extra black always has a sibling");
+                let Some(next) = child(&parent, side.opposite()) else {
+                    break;
+                };
+                sibling = next;
                 child(&sibling, side.opposite())
             };
 
-            // Case 4: the far child is red. One rotation removes the extra black.
             set_color(&sibling, color_of(&parent));
             set_color(&parent, NodeColor::Black);
             if let Some(far) = far {
@@ -287,18 +232,15 @@ impl<T> Default for RedBlackTree<T> {
     }
 }
 
-// ------------------------------------------------------------- the trait
-
 impl<T: Ord + Copy + Display> SearchTree<T> for RedBlackTree<T> {
     fn insert(&mut self, key: T) -> bool {
-        // Walk down like an ordinary binary search tree to find the empty spot.
         let mut parent: Link<T> = None;
         let mut side = Side::Left;
         let mut current = self.root.clone();
         while let Some(node) = current {
             let order = key.cmp(&node.borrow().key);
             current = match order {
-                Ordering::Equal => return false, // duplicate: add nothing
+                Ordering::Equal => return false,
                 Ordering::Less => {
                     side = Side::Left;
                     node.borrow().left.clone()
@@ -311,7 +253,6 @@ impl<T: Ord + Copy + Display> SearchTree<T> for RedBlackTree<T> {
             parent = Some(node);
         }
 
-        // New nodes are red (`Node::new_ref` does that).
         let new_node = Node::new_ref(key);
         match &parent {
             None => self.set_root(Some(Rc::clone(&new_node))),
@@ -331,30 +272,23 @@ impl<T: Ord + Copy + Display> SearchTree<T> for RedBlackTree<T> {
         let z_left = child(&z, Side::Left);
         let z_right = child(&z, Side::Right);
 
-        // `removed_color`: the color of the node that leaves its place.
-        // `x`: the node (maybe an empty spot) that moves into that place.
-        // `x_parent`: the parent of `x` after the move.
         let removed_color;
         let x;
         let x_parent;
 
         match (z_left, z_right) {
-            // No left child: the right child (or nothing) takes z's place.
             (None, right) => {
                 removed_color = color_of(&z);
                 x = right.clone();
                 x_parent = parent_of(&z);
                 self.transplant(&z, right);
             }
-            // No right child: the left child takes z's place.
             (left @ Some(_), None) => {
                 removed_color = color_of(&z);
                 x = left.clone();
                 x_parent = parent_of(&z);
                 self.transplant(&z, left);
             }
-            // Two children: the next larger node `y` (the leftmost node on
-            // the right) takes z's place and z's color.
             (Some(left), Some(right)) => {
                 let y = leftmost(&right);
                 removed_color = color_of(&y);
@@ -372,7 +306,6 @@ impl<T: Ord + Copy + Display> SearchTree<T> for RedBlackTree<T> {
             }
         }
 
-        // Removing a red node breaks no rule. Removing a black one breaks rule 5.
         if removed_color == NodeColor::Black {
             self.delete_fixup(x, x_parent);
         }
@@ -390,7 +323,6 @@ impl<T: Ord + Copy + Display> SearchTree<T> for RedBlackTree<T> {
         node::count_leaves(&self.root)
     }
 
-    /// Counted by walking the tree (this tree does not store heights).
     fn height(&self) -> usize {
         node::height(&self.root)
     }
@@ -414,23 +346,12 @@ impl<T: Ord + Copy + Display> SearchTree<T> for RedBlackTree<T> {
     }
 }
 
-// ----------------------------------------------------------------- tests
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::collections::BTreeSet;
 
-    /// Check every red-black rule for the subtree at `link`. Returns the
-    /// number of black nodes on every path down (rule 5), or `None` if
-    /// anything is wrong:
-    /// * keys are in binary-search-tree order (between `lo` and `hi`)
-    /// * each parent pointer points at the real parent
-    /// * a red node has no red child (rule 4)
-    /// * both sides have the same number of black nodes (rule 5)
-    ///
-    /// An empty spot is a black leaf (rule 3) and counts as one black node.
     fn check<T: Ord + Copy>(
         link: &Link<T>,
         parent: &Weak<RefCell<Node<T>>>,
@@ -458,7 +379,6 @@ mod tests {
     }
 
     fn assert_valid(tree: &RedBlackTree<i32>) {
-        // Rule 1.
         let root_is_black = match &tree.root {
             None => true,
             Some(r) => !is_red_node(r),
@@ -471,7 +391,6 @@ mod tests {
         );
     }
 
-    /// Small repeatable pseudo-random numbers (no extra crate needed).
     struct Lcg(u64);
     impl Lcg {
         fn next(&mut self, below: u64) -> i32 {
@@ -521,7 +440,6 @@ mod tests {
 
     #[test]
     fn red_uncle_is_fixed_by_recoloring() {
-        // 1 goes under the red 5, whose sibling 15 is red: recolor only.
         let tree = tree_of(&[10, 5, 15, 1]);
         let expected = "10 (black)\n\
                         ├── L: 5 (black)\n\
@@ -533,7 +451,6 @@ mod tests {
     #[test]
     fn straight_and_zigzag_cases_are_fixed_by_rotations() {
         let expected = "20 (black)\n├── L: 10 (red)\n└── R: 30 (red)\n";
-        // right-right, left-left, left-right, right-left
         for keys in [[10, 20, 30], [30, 20, 10], [30, 10, 20], [10, 30, 20]] {
             let tree = tree_of(&keys);
             assert_valid(&tree);
@@ -543,14 +460,12 @@ mod tests {
 
     #[test]
     fn ascending_inserts_stay_balanced() {
-        // A plain binary search tree would become a 1000-long chain here.
         let mut tree = RedBlackTree::new();
         for k in 1..=1000 {
             tree.insert(k);
         }
         assert_valid(&tree);
         assert_eq!(tree.in_order(), (1..=1000).collect::<Vec<_>>());
-        // Red-black bound: height <= 2 * log2(n + 1), which is about 20 here.
         assert!(tree.height() <= 20, "height was {}", tree.height());
     }
 
@@ -566,12 +481,11 @@ mod tests {
 
     #[test]
     fn height_and_leaves() {
-        // 2 is the black root, 1 and 3 are black, 4 is red under 3.
         let tree = tree_of(&[2, 1, 3, 4]);
         assert_valid(&tree);
         assert_eq!(tree.in_order(), vec![1, 2, 3, 4]);
         assert_eq!(tree.height(), 3);
-        assert_eq!(tree.count_leaves(), 2); // 1 and 4
+        assert_eq!(tree.count_leaves(), 2);
     }
 
     #[test]
@@ -595,7 +509,7 @@ mod tests {
             assert!(!tree.contains(&key));
         }
         assert_eq!(tree.in_order(), vec![35, 45, 60, 80]);
-        assert!(!tree.delete(&999)); // not in the tree
+        assert!(!tree.delete(&999));
         assert_eq!(tree.in_order(), vec![35, 45, 60, 80]);
     }
 
@@ -618,7 +532,6 @@ mod tests {
         }
         assert!(tree.is_empty());
 
-        // A shuffled order (Fisher-Yates with the small generator).
         let mut shuffled = keys.clone();
         let mut rng = Lcg(7);
         for i in (1..shuffled.len()).rev() {
@@ -647,7 +560,10 @@ mod tests {
                     assert_eq!(tree.insert(key), reference.insert(key), "step {step}");
                 }
                 assert_valid(&tree);
-                assert_eq!(tree.in_order(), reference.iter().copied().collect::<Vec<_>>());
+                assert_eq!(
+                    tree.in_order(),
+                    reference.iter().copied().collect::<Vec<_>>()
+                );
                 assert_eq!(tree.is_empty(), reference.is_empty());
             }
         }
@@ -667,6 +583,9 @@ mod tests {
         let mut tree = tree_of(&[10, 5, 15, 3, 7]);
         let node_5 = Rc::downgrade(&node::find(&tree.root, &5).unwrap());
         assert!(tree.delete(&5));
-        assert!(node_5.upgrade().is_none(), "the deleted node is still alive");
+        assert!(
+            node_5.upgrade().is_none(),
+            "the deleted node is still alive"
+        );
     }
 }

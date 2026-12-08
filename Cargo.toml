@@ -3,10 +3,7 @@ name = "trees"
 version = "0.1.0"
 edition = "2021"
 description = "ECE 522 Project 2: self-balancing binary search trees (AVL and red-black) with a benchmark"
-# Two programs live in this project: the command-line tester (src/main.rs) and
-# the benchmark (src/bin/benchmark.rs). `cargo run` starts the command-line tester.
 default-run = "trees"
 
 [dependencies]
-# Draws the benchmark charts as PNG files (used only by src/bin/benchmark.rs).
 plotters = "0.3"
